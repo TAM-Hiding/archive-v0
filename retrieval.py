@@ -20,8 +20,8 @@ OPS = {
 }
 # Preserve connectors within specifications and inch marks. Never strip # or
 # decompose a compound number into smaller searchable numbers.
-TOKEN = re.compile(r'M\d+\s*×\s*\d+(?:\.\d+)?(?![\w./-])|'
-                   r'[#.±+-]?\w+(?:[./·×–−+-]\w+)*(?:(?<=\d)["″%])?')
+TOKEN = re.compile(r'M\d+\s*×\s*\d+(?:\.\d+)?(?![\w/-]|\.\d)|'
+                   r'[#.±−+-]?\w+(?:[./·×–−+-]\w+)*(?:(?<=\d)["″%])?')
 
 
 def tokens(text):
@@ -94,13 +94,17 @@ class Snapshot:
                            fingerprint=fingerprint)
         aliases = meta.get("aliases", [])
         check(type(aliases) is list)
-        self.metadata = set(tokens(" ".join([meta.get("title") or "", *aliases])))
+        metadata_text = " ".join([meta.get("title") or "", *aliases])
+        check(len(metadata_text) <= 16384)
+        self.metadata = set(tokens(metadata_text))
         self.postings = defaultdict(set)
         self.headings = []
+        self.table_indices = {}
         # Bind citations to the exact snapshot, including extraction and edition.
         digest = hashlib.sha256(encode(self.common))
         for lid, layout in self.tables.items():
             digest.update(encode(layout))
+            self.table_indices[lid] = len(units)
             page = layout.get("page_number")
             rows = [" | ".join("" if v is None else str(v) for v in row)
                     for row in layout["grid"]]
@@ -108,12 +112,19 @@ class Snapshot:
                               sections=[layout.get("caption") or ""], layout_id=lid,
                               page_start=page, page_end=page, entry_index=None,
                               warnings=["verify grid, headers and units against original"]))
+        remaining = 2_000_000
         for i, unit in enumerate(units):
             digest.update(encode(unit))
-            heading = "\n".join([*unit["sections"], unit.get("figure_caption", ""),
+            heading = "\n".join([*unit["sections"], unit.get("figure_labels", ""),
                                  unit["content_type"]])
             self.headings.append(set(tokens(heading)))
-            for word in self.headings[-1] | set(tokens(unit["text"])):
+            for word in tokens(unit["text"]):
+                self.postings[word].add(i)
+                remaining -= 1
+                check(remaining >= 0)
+            remaining -= len(self.headings[-1])
+            check(remaining >= 0)
+            for word in self.headings[-1]:
                 self.postings[word].add(i)
         self.prefix = f"{doc_id}:{digest.hexdigest()}:"
 
@@ -140,7 +151,7 @@ class Snapshot:
         for i in candidates:
             unit = self.units[i]
             if "phrases" in req:
-                fields = [unit["text"], *unit["sections"], unit.get("figure_caption", "")]
+                fields = [unit["text"], *unit["sections"], unit.get("figure_labels", "")]
                 if not all(any(p in field for field in fields) for p in req["phrases"]):
                     continue
             score = sum(4 * (i in self.postings.get(t, ())) +
@@ -225,7 +236,7 @@ class ArchiveIndex:
             doc = self._docs.get(req["doc_id"])
             if not doc or req["layout_id"] not in doc.tables:
                 return
-            i = doc.structural_count + list(doc.tables).index(req["layout_id"])
+            i = doc.table_indices[req["layout_id"]]
             coords = (req["row"], req["column"])
         else:
             parts = req["ref"].split(":")

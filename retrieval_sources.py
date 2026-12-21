@@ -165,8 +165,14 @@ def note(root, note_id, relative):
         end = min(start + 8192, len(body))
         if end < len(body):
             boundary = body.rfind("\n", start + 4096, end)
-            if boundary >= 0:
-                end = boundary + 1
+            if boundary < 0:
+                # Prefer a word boundary over cutting a designation in two.
+                boundary = max(body.rfind(char, start + 4096, end) for char in " \t")
+            if boundary < 0:
+                # An unusually long token stays intact, even if it exceeds the wire budget.
+                match = re.compile(r"\s").search(body, end)
+                boundary = match.start() if match else len(body) - 1
+            end = boundary + 1
         units.append(dict(text=body[start:end], content_type="note", warnings=[], sections=[],
                           entry_index=None, note_offset=start, page_start=None, page_end=None,
                           layout_id=None))

@@ -163,3 +163,12 @@ def test_review_long_note(tmp_path, shop):
     shop.approve_note("long", "long.md")
     hit, = fetch(shop, "search", query="witness")
     assert hit["note_offset"] > 0 and hit["neighbors"]
+
+
+def test_review_no_shorter_identifier_at_note_boundary(tmp_path, shop):
+    body = " " * 8186 + "#10-320"
+    (tmp_path / "edge.md").write_text("note_id: edge\n\n" + body)
+    shop.approve_note("edge", "edge.md")
+    assert not fetch(shop, "search", identifiers=["#10-32"], documents=["edge"])
+    hit, = fetch(shop, "search", identifiers=["#10-320"], documents=["edge"])
+    assert hit["text"].endswith("#10-320")
